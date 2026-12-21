@@ -1,0 +1,86 @@
+# Lawbook tools
+
+These tools work on publications. They are independent of the Hereby evaluator and of the way a jurisdiction numbers provisions. This directory is the starting point for the proposed `lawbook-tools` repository. It can already be copied and tested on its own with Python 3.10 or later and Git.
+
+## A register with one commit per publication
+
+Run `python3 -B lawbooks/check.py` for a [small working example](check.py). One notice is translated, two texts change in a single publication, then one is withdrawn. A working edit exists alongside the published files. The test also checks a pinned earlier release.
+
+Pass [verified_history](publication_history.py) a repository, an ordered sequence of events and a revision. Each event is a triple of local metadata, the original message as bytes including the final newline, and a dictionary from relative `Path` objects to file bytes. Use `None` for an explicit deletion. A publication may repeat an unchanged file together with files that changed.
+
+```python
+from publication_history import verified_history
+
+for commit, (metadata, message, files) in verified_history(repository, events, revision):
+    display_publication(commit, metadata, message, files)
+```
+
+The function checks the entire sequence before returning it. It follows the chosen revision and reads Git objects directly. It requires a complete linear history with one event per commit. Every file change must be declared and each supplied snapshot must agree with that commit. An unrelated working edit has no effect. An extra changed file, a message mismatch, a missing event or a merge fails the comparison. The supported tree contains regular non-executable files.
+
+The adapter supplies event order, source authentication, publication dates, exact filenames, decoding and metadata. A pinned commit identifies a release. Independently reproducing the exact commit IDs also requires the original authorship and recording metadata. The check says nothing about the legal effect of publication or the accuracy of a reading.
+
+## Rebuilding a release
+
+Use `replay` for a journal recorded by a single identity per event, with the author and committer sharing a timestamp. The callback reads the local metadata. It supplies the Git name, email and recording time in ISO format with an explicit UTC offset. The recording time can differ from enactment, publication and commencement.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from publication_history import replay
+
+def recording(metadata):
+    return "Example Register", "register@example.invalid", metadata["time"]
+
+with TemporaryDirectory() as directory:
+    tip = replay(Path(directory) / "register", events, recording,
+                 expected_tip=release_commit)
+```
+
+Supply a full commit ID from a trusted release record for a historical reconstruction. This checks recording metadata as well as the chain of snapshots and messages. When preparing a new release, omit `expected_tip` and compare the returned ID to an independently assembled candidate. Replay uses SHA-1 by default and selects SHA-256 for a 64-digit pin. Every successful replay also passes `verified_history`.
+
+Use a fresh destination outside your working books. Replay creates an independent Git repository on `main`, with no remote configured by the tool. It runs ordinary Git hooks. A failed run can leave a partial checkout for inspection. Keep only successful results. Use trusted inputs, Git configuration and hooks. Paths must be relative, with no traversal, symlinks, Git control directories or `.gitattributes`. Use a regular file tree on a case-sensitive filesystem. Each event must change at least one file.
+
+Reconstruction has no authority to publish. The custodian still decides which release to trust, whether earlier publications may be corrected and who may update the official register. A book with signed commits or separate author and committer details can use the read-only checker independently.
+
+## Finding gaps and reviews due
+
+[reconcile](register_coverage.py) compares the links in a dated register with
+a journal in publication order. A link identifies one source document for
+one title. Keep its source namespace when two series reuse numbers. A joint
+act can satisfy a link on each of several titles. An unindexed correction
+can advance an edition without satisfying any link.
+
+```python
+from register_coverage import reconcile
+
+act = ("act", 7)
+order = ("order", 7)
+register = {"port": [act], "city": [act, order]}
+journal = [("A", {"port": [act], "city": [act]}),
+           ("B", {"port": []})]
+status = reconcile(register, journal, {"port": "A", "city": "A"})
+assert status["port"].complete and status["port"].review == "stale"
+assert status["city"].missing == (order,) and status["city"].review == "current"
+```
+
+A title is complete relative to this register when it has a recorded edition
+and no missing links. Review status compares the supplied review ID with
+the latest edition touching that title. A missing review is `absent`. A
+historical review can reference an older release outside this journal.
+Keep both dimensions in the work queue. A current review of the recorded
+text can coexist with missing amendments.
+
+The adapter supplies hashable IDs, resolves source matches and checks review
+evidence. Use verified release IDs when available. Preserve the register date
+and journal tip alongside the report. Unknown titles, duplicate links within
+a title, reuse of an edition ID and claims against unlisted links fail.
+The result makes no claim about the register's exhaustiveness, the law in
+force or the quality of an interpretation.
+
+## Comparing sections
+
+`changes(old, new)` accepts two lists of sections with an `id`, a `title` and a `body` of paragraph strings. IDs must be unique within each edition. The output lists changed sections in new order, followed by removals. Concatenating spans marked `=` and `-` recovers the old text. Using `=` and `+` recovers the new text. Paragraphs are joined with two newlines.
+
+A book supplies stable provision identities, including any correspondence across a renumbering. The comparison does not infer identity from similar wording, report moves of otherwise identical sections, or claim that a textual amendment changes the formal answers. Use [amendment review](../docs/amendments.md) for the last question.
+
+Books arranged as curated editions can use the section comparison and [projection host](../views/interface.md#embed-a-projection-in-another-site) without adopting the legislative Git convention.
